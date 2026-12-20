@@ -1,12 +1,14 @@
 # Relay
 
-Relay is a macOS menu bar app for copying a local Codex conversation into Claude Code or a local Claude Code conversation into Codex. Each transfer creates an independent session. There is no background sync.
+Relay lets you copy local chats between Codex and Claude Code by dragging them to your Mac’s notch.
 
 <img src="Screenshots/drop.png" alt="Relay expands under the notch to accept a conversation" width="540">
 
 [Watch the notch animation with a sample conversation](Screenshots/Relay-motion.mp4)
 
 ## Use
+
+Relay lives in the macOS menu bar. Each copy creates an independent session. Later messages don’t sync between apps.
 
 * Drag a chat toward the top center of your display. Release over the panel to copy a matched chat immediately. Internal sidebar drags can also land on the physical notch. The display’s Reduce Motion setting disables the spring and pointer effects. A local chat URL, session ID, unique title, or indexed session file can identify the conversation.
 * In Claude Desktop’s **Code** tab, start on the session title in the sidebar. Relay uses that row’s link to look up the local Claude Code transcript, even when another split pane is active. A nested session’s parent name is ignored. With no link, a unique title can still match. A chat visible only in the cloud has no local transcript to copy.
