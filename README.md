@@ -2,6 +2,18 @@
 
 Relay lets you copy local chats between Codex and Claude Code by dragging them to your Mac’s notch.
 
+## Install on macOS
+
+**With an agent** · Give a Mac agent with access to this repository the following prompt. The [agent install guide](agent-install.md) covers download verification, optional permissions and a first-use check.
+
+> Install Relay on my Mac from https://github.com/butter-computer/relay. Follow `agent-install.md`, explain any macOS prompts before I approve them, and verify the menu bar app opens. Let me choose a test chat.
+
+**By hand** · On macOS 14 or later, download the universal DMG from [GitHub Releases](https://github.com/butter-computer/relay/releases/latest). Open it, drag **Relay** to **Applications**, eject the image and open Relay from Applications. Look for the two arrows in the menu bar. If GitHub shows a 404, sign in with an account that has access to this repo.
+
+- **First launch** — Relay is ad hoc signed and hasn’t been notarized by Apple. If macOS can’t verify the developer, review [Apple’s guidance](https://support.apple.com/en-us/102445) before deciding whether to open it.
+- **Sidebar drags** — Optional [Accessibility access](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac) lets Relay identify the row you drag. This permission is broad. You can skip it and use the menu bar to search or paste a local chat link.
+- **Privacy** — Relay copies text locally and never submits a prompt. The destination app may sync or process its copy under its own settings.
+
 <img src="Screenshots/drop.png" alt="Relay expands under the notch to accept a conversation" width="540">
 
 [Watch the notch animation with a sample conversation](Screenshots/Relay-motion.mp4)
@@ -13,7 +25,7 @@ Relay lives in the macOS menu bar. Each copy creates an independent session. Lat
 * Drag a chat toward the top center of your display. Release over the panel to copy a matched chat immediately. Internal sidebar drags can also land on the physical notch. The display’s Reduce Motion setting disables the spring and pointer effects. A local chat URL, session ID, unique title, or indexed session file can identify the conversation.
 * In Claude Desktop’s **Code** tab, start on the session title in the sidebar. Relay uses that row’s link to look up the local Claude Code transcript, even when another split pane is active. A nested session’s parent name is ignored. With no link, a unique title can still match. A chat visible only in the cloud has no local transcript to copy.
 * Click the two arrows in the menu bar to search recent chats by title or project. Selecting a chat or pasting a matching link with ⌘V starts the copy. Cloud-only chats and public share links without a local ID aren't supported.
-* On this Mac, internal sidebar drags need **System Settings → Privacy & Security → System & App Protection Override → Relay**. On earlier macOS releases this permission is under **Accessibility**. A locally signed update may require approval again. Relay looks up the original row at mouse-down in Codex or Claude, before the drag can move or hide the title. The lookup checks across the same row when the pointer lands on padding. Turn this off with **Options → Match sidebar titles**. Native chat links still work without permission. If the title is ambiguous or the app hides the row, paste the chat link or pick the session in Relay.
+* For internal sidebar drags, enable Relay in **System Settings → Privacy & Security → Accessibility**. Some macOS versions call this **System & App Protection Override**. A locally signed update may require approval again. Relay looks up the original row at mouse-down in Codex or Claude, before the drag can move or hide the title. The lookup checks across the same row when the pointer lands on padding. Turn this off with **Options → Match sidebar titles**. Native chat links still work without permission. If the title is ambiguous or the app hides the row, paste the chat link or pick the session in Relay.
 * Relay shows **Copying to Claude…** or **Copying to Codex…**, then a green checkmark and **Done**. Use **Open in Claude** or **Open in Codex** when ready. The destination app only opens on request. The original project folder is reused for future turns. If it is missing, you can choose a replacement. Files in the project aren't copied.
 * Right-click the menu bar icon to quit. To start Relay automatically, add the installed app to Login Items in System Settings.
 
