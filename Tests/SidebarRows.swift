@@ -16,6 +16,10 @@ struct SidebarRows {
         defer { sqlite3_close(db) }
         func sql(_ text: String) { precondition(sqlite3_exec(db,text,nil,nil,nil) == SQLITE_OK) }
         sql("CREATE TABLE threads(id, rollout_path, cwd, name, title, updated_at, archived, source)")
+        sql("CREATE TABLE projects(id, name)")
+        sql("CREATE TABLE project_roots(project_id, path)")
+        sql("INSERT INTO projects VALUES ('a','Renamed project'),('b','Other project')")
+        sql("INSERT INTO project_roots VALUES ('a','/tmp'),('b','/other')")
         for i in titles.indices {
             let file = sessions.appendingPathComponent(ids[i]+".jsonl")
             let row: Object = ["type":"response_item","payload":["type":"message","role":"user",
@@ -23,6 +27,8 @@ struct SidebarRows {
             try JSONSerialization.data(withJSONObject:row).write(to:file)
             sql("INSERT INTO threads VALUES ('\(ids[i])','\(file.path)','/tmp','\(titles[i])','',\(i),0,'vscode')")
         }
+        sql("ALTER TABLE threads ADD COLUMN project_id")
+        sql("INSERT INTO threads SELECT 'other-thread',rollout_path,cwd,name,title,updated_at,archived,source,'b' FROM threads WHERE id='\(ids[0])'")
     }
 
     @MainActor static func main() throws {
@@ -38,6 +44,9 @@ struct SidebarRows {
         list.setAccessibilityElement(true)
         list.setAccessibilityRole(.group)
         window.contentView!.addSubview(list)
+        let heading = NSTextField(labelWithString: "Renamed project")
+        heading.frame = NSRect(x: 44, y: 254, width: 244, height: 24)
+        list.addSubview(heading)
         var fields: [NSTextField] = []
         for (i,title) in titles.enumerated() {
             let field = NSTextField(labelWithString:title)
@@ -48,10 +57,20 @@ struct SidebarRows {
         let controller = App()
         controller.panel.isReleasedWhenClosed = false
         controller.model.launch = { _,_ in fatalError("Opened the destination without a click") }
-        controller.model.writeCopy = { chat, lines, cwd in
-            try Transfer.writeClaude(lines, title: chat.title, cwd: cwd, root: root).0
+        controller.model.loadChats = { Library.codex(root:root) }
+        controller.model.writeCopy = { chat, lines, cwd, target in
+            precondition(target == .session(.claude))
+            return try Transfer.writeClaude(lines, title: chat.title, cwd: cwd, root: root).0
         }
         controller.captureRow = { _, point in Sidebar.capture(pid: getpid(), point: point) }
+        let projects = Library.CodexProjects(root: root)
+        let chats = Library.codex(root: root)
+        precondition(chats.first { $0.id == ids[0] }?.project == "Renamed project")
+        precondition(chats.first { $0.id == "other-thread" }?.project == "Other project")
+        precondition(Library.resolve([titles[0]], in: chats, source: .codex) == nil)
+        controller.captureProject = { _, point in
+            Task.detached { Sidebar.projectHeading(pid: getpid(), point: point, names: Set(projects.names.values)) }
+        }
         window.orderFrontRegardless()
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 180_000_000)
@@ -61,6 +80,12 @@ struct SidebarRows {
                 let down = window.convertPoint(toScreen:NSPoint(x:x,y:232-34*index))
                 let ax = CGPoint(x:down.x, y:NSScreen.screens[0].frame.maxY-down.y)
                 if x == 90 { fields[index].stringValue = titles[index] + "2m" }
+                if x == 115 {
+                    // The original row and heading can both disappear during reordering.
+                    list.setAccessibilityRole(.list)
+                    list.setAccessibilityLabel("Chats in Renamed project")
+                    heading.isHidden = true
+                }
                 controller.begin(at: down, down: ax, from: .codex)
                 controller.timer?.invalidate()
                 controller.timer = nil
@@ -75,6 +100,7 @@ struct SidebarRows {
                 controller.track(point:target, pressed:true, on:screen)
                 controller.track(point:target, pressed:false, on:screen)
                 for _ in 0..<250 {
+                    if model.page == .choosing && model.notice == nil { model.copy(to:.session(.claude)) }
                     if model.page == .saved || model.notice != nil { break }
                     try? await Task.sleep(nanoseconds:10_000_000)
                 }

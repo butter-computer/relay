@@ -1,6 +1,6 @@
 # Relay
 
-Relay lets you copy local chats between Codex and Claude Code by dragging them to your Mac’s notch.
+Drag a local chat to your Mac’s notch and continue it in Codex, Claude Code, T3 Code or Conductor.
 
 ## Install on macOS
 
@@ -14,40 +14,42 @@ Relay lets you copy local chats between Codex and Claude Code by dragging them t
 - **Sidebar drags** — Optional [Accessibility access](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac) lets Relay identify the row you drag. This permission is broad. You can skip it and use the menu bar to search or paste a local chat link.
 - **Privacy** — Relay copies text locally and never submits a prompt. The destination app may sync or process its copy under its own settings.
 
-<img src="Screenshots/drop.png" alt="Relay expands under the notch to accept a conversation" width="540">
+<img src="Screenshots/destinations.png" alt="Relay’s Copy to picker after dropping a Codex chat" width="438">
 
-[Watch the notch animation with a sample conversation](Screenshots/Relay-motion.mp4)
+The steps below describe 1.7.6. Check the release notes for the version you download. Relay 1.5 supports Codex and Claude Code and starts copying as soon as it matches a chat.
 
-## Use
+## How to use Relay 1.7.6
 
-Relay lives in the macOS menu bar. Each copy creates an independent session. Later messages don’t sync between apps.
+1. Drag a chat title from Codex, Claude, T3 Code or Conductor to the top center of the screen. Relay ignores drags from other apps. In Conductor, drag a chat tab or drag the workspace row to copy its active chat.
+2. Release over the notch. Pick one of the other installed apps in **Copy to**. Closing the picker cancels the transfer.
+3. Wait for the checkmark and use **Open**. For Conductor, Relay automatically uses the only ready local workspace, even if the chat came from another project. With multiple workspaces, Relay uses a unique folder or repository match and asks you to choose only when it can’t tell which one to use.
 
-* Drag a chat toward the top center of your display. Release over the panel to copy a matched chat immediately. Internal sidebar drags can also land on the physical notch. The display’s Reduce Motion setting disables the spring and pointer effects. A local chat URL, session ID, unique title, or indexed session file can identify the conversation.
-* In Claude Desktop’s **Code** tab, start on the session title in the sidebar. Relay uses that row’s link to look up the local Claude Code transcript, even when another split pane is active. A nested session’s parent name is ignored. With no link, a unique title can still match. A chat visible only in the cloud has no local transcript to copy.
-* Click the two arrows in the menu bar to search recent chats by title or project. Selecting a chat or pasting a matching link with ⌘V starts the copy. Cloud-only chats and public share links without a local ID aren't supported.
-* For internal sidebar drags, enable Relay in **System Settings → Privacy & Security → Accessibility**. Some macOS versions call this **System & App Protection Override**. A locally signed update may require approval again. Relay looks up the original row at mouse-down in Codex or Claude, before the drag can move or hide the title. The lookup checks across the same row when the pointer lands on padding. Turn this off with **Options → Match sidebar titles**. Native chat links still work without permission. If the title is ambiguous or the app hides the row, paste the chat link or pick the session in Relay.
-* Relay shows **Copying to Claude…** or **Copying to Codex…**, then a green checkmark and **Done**. Use **Open in Claude** or **Open in Codex** when ready. The destination app only opens on request. The original project folder is reused for future turns. If it is missing, you can choose a replacement. Files in the project aren't copied.
-* Right-click the menu bar icon to quit. To start Relay automatically, add the installed app to Login Items in System Settings.
+You can also click Relay’s arrows in the menu bar, search your local chats, paste a local chat link or paste a transcript with ⌘V. Right-click the arrows to quit. Quit older copies before launching a new build.
 
-## Data and compatibility
+To match internal drags, enable **Match sidebar titles** in Relay and grant the installed copy access under **System Settings → Privacy & Security → Accessibility**. Some macOS versions call this **System & App Protection Override**. macOS may require a fresh grant after a locally signed update. Relay uses a session ID when available. To distinguish repeated titles, it checks the visible project heading in Codex and Claude Code, the project on the row or heading in T3 Code, and the workspace for Conductor tabs. If the match is still ambiguous, paste a session link or pick the chat manually.
 
-Relay reads the local Codex thread index and available JSONL or zstd rollouts, plus Claude Code project logs and Claude Desktop's local session metadata. It filters for user and assistant text. It skips tool events, hidden reasoning blocks, attachments, and system and developer messages. Visible text can still include secrets, code, progress updates or instructions. Only drop or select conversations you intend to share with the other app. Very large chats may exceed the destination's context window.
+## How the copy works
 
-Claude imports are new, owner-readable/writable JSONL transcripts under the user's Claude Code projects directory. The Open button launches the new ID directly in Claude Desktop through its claude://resume?session= link. This does not require a separate terminal login. The new session uses a recent Claude Desktop model when available. If the desktop handoff fails, use /resume in the Code tab. This relies on Claude Code's local file format and does not import into the ordinary Claude web chat.
+| App | What Relay creates |
+| --- | --- |
+| Codex | A local thread through the app’s Codex CLI importer. Install zstd to read compressed rollouts. |
+| Claude Code | A new local transcript that opens in Claude Desktop’s Code tab. You can also use `/resume`. |
+| T3 Code | A local Claude Agent thread in the original project. Relay adds the project to T3 if needed. The Open button targets the new thread. |
+| Conductor | A new Claude chat tab in an existing local workspace. If Conductor is already open, save your work and choose **Restart & Open Conductor** to refresh its cached tabs. You can also relaunch it yourself and select the new tab. |
 
-For Codex, Relay stages only the selected message text in a temporary directory, runs the Codex app-server session importer with an isolated HOME and the regular CODEX_HOME, then keeps the new thread ID for the Open button. The staging directory is removed on return. The importer and local schemas are version-dependent. Neither path starts an inference turn. Destination apps may sync or process data according to their own settings.
+Relay copies user and assistant text. The original remains in place. Project files, attachments, tool permissions and hidden reasoning stay out of the transfer. Selected text and exported files may contain private information. Each copy is independent. Relay never submits a prompt. Continuing a session requires a working provider login in the destination app.
 
-## Build and check
+Relay reads the source catalog in read-only mode. For T3 Code 0.1.16 and Conductor 0.81.0, Relay writes new records directly into the destination’s local SQLite store and creates a backing Claude Code JSONL transcript under `~/.claude/projects`. That transcript can also appear in Claude Code. These integrations depend on internal formats. Relay checks the migration version (135 for T3, 121 for Conductor) before importing and rolls back failed writes. Open the destination once to initialize its database. Cloud-only history is unavailable.
 
-Apple silicon, macOS 14 or newer, Swift command line tools. Install the desktop apps and the Codex CLI. Claude Desktop handles the resume link directly. Relay prefers the bundled Codex executable. Homebrew zstd is needed for compressed rollouts.
+## Build and test
+
+The development build targets Apple silicon, macOS 14 or later, with Swift command line tools.
 
 ```sh
 ./build.sh
 open build/Relay.app
-./test.sh
 ./test.sh --integration
+Tests/native.sh
 ```
 
-The Codex sidebar regression test opens a temporary AppKit list with two synthetic Codex sessions. It exercises accessibility hit-testing, the drop handler and the resulting copies from the label, both row margins and a row hidden during the drag. Run it alone with `Tests/rows.sh`. It needs a graphical macOS session.
-
-The Claude sidebar test exercises duplicate titles, adjacent split panes, nested sessions, menu buttons and margins. The integration check follows a simulated Claude row drop through the real Codex importer and checks the saved messages in a temporary Codex home. Run `./test.sh --headless --integration` to skip WindowServer hit testing when the screen is locked. The optional --catalog flag reads local session counts and parses sample sessions without printing message text. Tests do not launch the destination desktop apps. Screenshots in this folder use made-up chats.
+Use `./test.sh --headless --integration` to skip live WindowServer hit testing. The native matrix test requires the two supported local database schemas and the Codex CLI. It creates temporary stores from table definitions, checks all twelve transfer directions using synthetic messages, forces partial failures and verifies rollback and SQLite integrity.

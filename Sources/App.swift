@@ -1,16 +1,23 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum DragPayload {
     static let drag = NSPasteboard(name: .drag)
     static let types: [NSPasteboard.PasteboardType] = [.string, .URL, .fileURL, .html, .rtf, .init("public.utf8-plain-text"),
         .init("org.chromium.web-custom-data"), .init("com.apple.WebKit.custom-pasteboard-data"), .init("public.json")]
-    static func read(_ board: NSPasteboard) -> [String] {
+    static func read(_ board: NSPasteboard) -> DropContent {
+        if board.types?.contains(.fileURL) == true,
+           let files = board.readObjects(forClasses:[NSURL.self], options:[.urlReadingFileURLsOnly:true]) as? [URL],
+           !files.isEmpty {
+            return files.count == 1 ? DropContent(file:files[0]) : DropContent()
+        }
+        let plain = board.string(forType:.string)
         var result = [String]()
         for item in board.pasteboardItems ?? [] {
             for type in item.types {
                 let name = type.rawValue.lowercased()
-                let metadata = ["custom", "thread", "session", "conversation", "codex", "claude", "json", "sidebar"].contains(where: name.contains)
+                let metadata = ["custom", "thread", "session", "conversation", "codex", "claude", "json", "sidebar", "t3code", "conductor"].contains(where: name.contains)
                 guard types.contains(type) || metadata else { continue }
                 guard let data = item.data(forType: type), data.count < 65536 else { continue }
                 if let value = item.string(forType: type) { result.append(value) }
@@ -20,7 +27,7 @@ enum DragPayload {
                 }
             }
         }
-        return result
+        return DropContent(hints:result,text:plain)
     }
 }
 
@@ -29,17 +36,37 @@ final class RelayPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+enum DragSource {
+    static func client(bundleID: String?) -> Client? {
+        Client.supported.first { $0.bundle == bundleID }
+    }
+
+    // Use the window under the original press. The frontmost app may still be
+    // the previous one, or change as a drag crosses windows.
+    static func client(at point: NSPoint) -> Client? {
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        guard number > 0,
+              let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number)) as? [[String: Any]],
+              let pid = windows.first?[kCGWindowOwnerPID as String] as? pid_t
+        else { return nil }
+        return client(bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+    }
+}
+
 final class DropView: NSHostingView<RelayView> {
-    var accept: (([String]) -> Void)?
+    var canAccept: () -> Bool = { false }
+    var accept: ((DropContent) -> Void)?
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard canAccept() else { return [] }
         rootView.model.hovering = true
         return .copy
     }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { canAccept() ? .copy : [] }
     override func draggingExited(_ sender: NSDraggingInfo?) { rootView.model.hovering = false }
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { canAccept() }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        accept?(DragPayload.read(sender.draggingPasteboard))
+        guard canAccept(), let accept else { return false }
+        accept(DragPayload.read(sender.draggingPasteboard))
         return true
     }
 }
@@ -50,7 +77,7 @@ final class App: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     var start: NSPoint?
     var origin: Client?
-    var lastChange = DragPayload.drag.changeCount
+    var lastChange = 0
     var dragActive = false
     var accepted = false
     var monitors: [Any] = []
@@ -59,10 +86,13 @@ final class App: NSObject, NSApplicationDelegate {
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var showing: Bool { panel.isVisible && model.notch != .hidden }
     var anchor: NSScreen?
-    var downPoint: CGPoint?
+    private var pressID = 0
+    var canAcceptDrop: Bool { dragActive && origin != nil && !accepted && model.page == .drop }
     var rowTask: Task<[String], Never>?
+    private var projectTask: Task<String?, Never>?
+    var captureProject: (Client, CGPoint) -> Task<String?, Never>? = Sidebar.captureProject(client:at:)
     var captureRow: (Client, CGPoint) -> Task<[String], Never>? = Sidebar.capture(client:point:)
-    var nativePayload: [String] = []
+    var nativePayload = DropContent()
     var cachedChange = -1
     var screen: NSScreen? { NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main }
 
@@ -71,7 +101,7 @@ final class App: NSObject, NSApplicationDelegate {
         Model.report("sidebar access=\(Sidebar.ready)")
         if let button = item.button {
             button.image = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: "Relay")
-            button.toolTip = "Relay · Copy between Codex and Claude"
+            button.toolTip = "Relay · Move a conversation"
             button.target = self
             button.action = #selector(toggle)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -81,6 +111,7 @@ final class App: NSObject, NSApplicationDelegate {
         panel.hasShadow = true
         panel.level = .statusBar
         panel.isFloatingPanel = true
+        panel.acceptsMouseMovedEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
@@ -88,6 +119,7 @@ final class App: NSObject, NSApplicationDelegate {
         let view = DropView(rootView: RelayView(model: model))
         view.sizingOptions = []
         view.registerForDraggedTypes(DragPayload.types)
+        view.canAccept = { [weak self] in self?.canAcceptDrop == true }
         view.accept = { [weak self] values in self?.receive(values) }
         panel.contentView = view
         model.layoutChanged = { [weak self] in
@@ -102,7 +134,12 @@ final class App: NSObject, NSApplicationDelegate {
         monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self else { return }
             if self.showing && !self.model.selectingFolder && self.model.page != .drop { self.hide() }
-            if event.type == .leftMouseDown { self.begin(at: NSEvent.mouseLocation, down: event.cgEvent?.location) }
+            if event.type == .leftMouseDown {
+                let down = event.cgEvent?.location
+                let top = NSScreen.screens.first?.frame.maxY ?? 0
+                let point = down.map { NSPoint(x: $0.x, y: top - $0.y) } ?? NSEvent.mouseLocation
+                self.begin(at: point, down: down, from: DragSource.client(at: point))
+            }
         } as Any)
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isKeyWindow, !self.model.selectingFolder else { return event }
@@ -124,14 +161,6 @@ final class App: NSObject, NSApplicationDelegate {
             }
             return event
         } as Any)
-        // AppKit can stop delivering drag events to other apps mid-drag.
-        // Check the mouse state without installing a keyboard or event tap.
-        let watchdog = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            guard let self, self.timer == nil, NSEvent.pressedMouseButtons & 1 != 0 else { return }
-            self.begin(at: NSEvent.mouseLocation)
-        }
-        watchdog.tolerance = 0.05
-        RunLoop.main.add(watchdog, forMode: .common)
         if CommandLine.arguments.contains("--show") { toggle() }
         if CommandLine.arguments.contains("--setup-sidebar") && !Sidebar.ready {
             Sidebar.requestAccess()
@@ -161,7 +190,7 @@ final class App: NSObject, NSApplicationDelegate {
     func fitPanel() {
         guard let screen = anchor ?? screen else { return }
         let top = screen.frame.maxY - max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
-        let size = NSSize(width: 438, height: model.page == .drop || model.page.compact ? 164 : 432)
+        let size = NSSize(width: 438, height: model.panelHeight)
         let frame = NSRect(x: screen.frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
@@ -233,48 +262,58 @@ final class App: NSObject, NSApplicationDelegate {
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
         dialog.allowsMultipleSelection = false
-        guard let chat = model.active else { return }
-        dialog.directoryURL = URL(fileURLWithPath: chat.cwd).deletingLastPathComponent()
+        guard let chat = model.active, let destination = model.destination else { return }
+        if !chat.cwd.isEmpty { dialog.directoryURL = URL(fileURLWithPath:chat.cwd).deletingLastPathComponent() }
+        dialog.message = "Choose the project for this new \(destination.name) session."
         dialog.prompt = "Copy Here"
         model.selectingFolder = true
         dialog.beginSheetModal(for: panel) { [weak self] result in
             self?.model.selectingFolder = false
-            if result == .OK, let path = dialog.url?.path { self?.model.select(chat, folder: path) }
+            if result == .OK, let path = dialog.url?.path { self?.model.copy(to:destination, folder:path) }
         }
     }
-    func begin(at point: NSPoint, down: CGPoint? = nil, from client: Client? = nil) {
-        if timer == nil {
-            let tracking = Timer(timeInterval: 1.0 / 40, repeats: true) { [weak self] _ in self?.tick() }
-            RunLoop.main.add(tracking, forMode: .common)
-            timer = tracking
-        }
-        let top = NSScreen.screens.first?.frame.maxY ?? 0
-        downPoint = down ?? CGPoint(x: point.x, y: top - point.y)
-        start = down.map { NSPoint(x: $0.x, y: top - $0.y) } ?? point
-        origin = client ?? Client.allCases.first { $0.bundle == NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+    func begin(at point: NSPoint, down: CGPoint? = nil, from client: Client?) {
+        pressID += 1
+        timer?.invalidate()
+        timer = nil
         rowTask?.cancel()
         rowTask = nil
-        if let origin, let downPoint, !model.selectingFolder, model.page != .copying {
-            rowTask = captureRow(origin,downPoint)
-            self.downPoint = nil
-        }
-        nativePayload = []
-        cachedChange = -1
+        projectTask?.cancel()
+        projectTask = nil
+        if dragActive && model.page == .drop { hide(animated: false) }
+        start = nil
+        origin = nil
+        dragActive = false
         accepted = false
+        nativePayload = DropContent()
+        cachedChange = -1
+
+        // Never start tracking halfway through an unrelated app's drag.
+        guard let client, Client.supported.contains(client), !model.selectingFolder, model.page != .copying else { return }
+        start = point
+        origin = client
+        lastChange = DragPayload.drag.changeCount
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        rowTask = captureRow(client, down ?? CGPoint(x: point.x, y: top - point.y))
+        let tracking = Timer(timeInterval: 1.0 / 40, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(tracking, forMode: .common)
+        timer = tracking
     }
-    func receive(_ values: [String]) {
-        guard model.page != .copying else { return }
+    func receive(_ values: DropContent) {
+        guard canAcceptDrop, let client = origin else { return }
         accepted = true
         dragActive = false
         let catching = model.notch == .target
-        let client = origin
         let captured = rowTask
+        let project = projectTask
+        projectTask = nil
         rowTask = nil
         origin = nil
-        let payload = values + nativePayload
-        nativePayload = []
+        let payload = DropContent(hints:values.hints + nativePayload.hints,
+                                  text:values.text ?? nativePayload.text,file:values.file ?? nativePayload.file)
+        nativePayload = DropContent()
         DispatchQueue.main.async {
-            self.model.receive(payload, from: client, row: captured)
+            self.model.receive(payload, from: client, row: captured, project: project)
             self.show(catching: catching)
         }
     }
@@ -290,38 +329,33 @@ final class App: NSObject, NSApplicationDelegate {
             if dragActive && !accepted && overTarget(point) {
                 // End of an internal drag. Keep the original app and row until the
                 // native drop callback has also had a chance to deliver its data.
+                let press = pressID
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                    if self.dragActive && !self.accepted && self.model.page == .drop { self.receive([]) }
+                    if self.pressID == press { self.receive(DropContent()) }
                 }
             } else {
                 if dragActive && model.page == .drop { hide() }
                 dragActive = false
                 rowTask?.cancel()
                 rowTask = nil
+                projectTask?.cancel()
+                projectTask = nil
                 origin = nil
-                nativePayload = []
+                nativePayload = DropContent()
             }
-            lastChange = DragPayload.drag.changeCount
             start = nil
             return
         }
         guard !accepted, !model.selectingFolder, model.page != .copying else { return }
-        guard let start, let screen else { return }
+        guard let start, let screen, let origin else { return }
         let distance = hypot(start.x - point.x, start.y - point.y)
         guard dragActive || distance > 4 else { return }
-        if origin == nil {
-            origin = Client.allCases.first { $0.bundle == NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
-        }
-        if let origin, rowTask == nil, let downPoint {
-            rowTask = captureRow(origin, downPoint)
-            self.downPoint = nil
-        }
         let change = DragPayload.drag.changeCount
         let native = change != lastChange
         let nearTop = point.y > screen.frame.maxY - 204
         if native && (nearTop || dragActive) && cachedChange != change {
             let fields = DragPayload.read(DragPayload.drag)
-            if !fields.isEmpty { nativePayload = fields; cachedChange = change }
+            nativePayload = fields; cachedChange = change
         }
         if dragActive {
             if screen != anchor { anchor = screen; show(drop: true) }
@@ -330,7 +364,11 @@ final class App: NSObject, NSApplicationDelegate {
         }
         guard !showing, distance > 9 else { return }
         let rising = point.y - start.y > 30 && point.y > screen.frame.midY
-        guard (origin != nil && (native || nearTop || rising)) || (nearTop && native) else { return }
+        guard native || nearTop || rising else { return }
+        if rowTask != nil {
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            projectTask = captureProject(origin, CGPoint(x: start.x, y: top - start.y))
+        }
         dragActive = true
         anchor = screen
         model.dragSource = origin

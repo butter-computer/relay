@@ -15,7 +15,7 @@ struct AppIcon: View {
     var size: CGFloat = 32
     private static let icons: [Client: NSImage] = {
         var result = [Client: NSImage]()
-        for client in Client.allCases {
+        for client in Client.supported {
             if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: client.bundle) {
                 let product = app.appendingPathComponent("Contents/Resources/icon-codex-light.png")
                 let icon = (client == .codex ? NSImage(contentsOf: product) : nil) ?? NSWorkspace.shared.icon(forFile: app.path)
@@ -30,7 +30,7 @@ struct AppIcon: View {
             if let icon = Self.icons[client] {
                 Image(nsImage: icon).resizable().interpolation(.high)
             } else {
-                Image(systemName: client == .codex ? "terminal.fill" : "sun.max.fill").resizable().scaledToFit()
+                Image(systemName: client == .external ? "doc.text.fill" : "terminal.fill").resizable().scaledToFit()
             }
         }.frame(width: size, height: size).accessibilityLabel(client.rawValue)
     }
@@ -72,7 +72,7 @@ private struct ChatRow: View {
             }.padding(.horizontal, 10).frame(height: 54)
                 .background(over ? surface : .clear, in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(Rectangle())
-        }.onHover { over = $0 }.help("Copy \(chat.title) to \(chat.source.other.rawValue)")
+        }.onHover { over = $0 }.help("Choose a destination for \(chat.title)")
     }
 }
 
@@ -85,6 +85,8 @@ struct RelayView: View {
         NotchShell(model: model) {
             if model.page.compact {
                 TransferStatus(model: model)
+            } else if model.page == .choosing {
+                DestinationPicker(model:model)
             } else if model.page == .library {
                 VStack(spacing: 0) {
                     header
@@ -124,8 +126,8 @@ struct RelayView: View {
             CircleButton(name: "ellipsis", help: "Options") { menu.toggle() }
                 .popover(isPresented: $menu, arrowEdge: .top) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Relay 1.4").font(.headline)
-                        Text("Drag a local chat link, or select a recent chat. Relay copies the text into a new session. The original stays in place.")
+                        Text("Relay " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")).font(.headline)
+                        Text("Drag from Codex, Claude, T3 Code or Conductor. You can also paste a local chat link or transcript.")
                             .frame(width: 225, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                         Divider()
                         Toggle("Match sidebar titles", isOn: $match)
@@ -137,7 +139,7 @@ struct RelayView: View {
                         if match && !Sidebar.ready {
                             Button("Allow Accessibility…") { Sidebar.requestAccess() }.foregroundStyle(lilac)
                         }
-                        Text("Reads the row under the pointer when you press in Codex or Claude. Dropping a matched chat starts the copy.")
+                        Text("Reads the dragged row and its project or workspace to tell duplicate titles apart.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Divider()
                         Button("Quit Relay") { NSApp.terminate(nil) }.keyboardShortcut("q")
@@ -160,10 +162,10 @@ struct RelayView: View {
                 Divider().frame(height: 15)
                 Menu {
                     Button("All apps") { model.source = nil }
-                    ForEach(Client.allCases, id: \.self) { item in Button(item.rawValue) { model.source = item } }
+                    ForEach(Client.supported, id: \.self) { item in Button(item.displayName) { model.source = item } }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(model.source?.rawValue ?? "All apps")
+                        Text(model.source?.displayName ?? "All apps")
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                     }.font(.system(size: 12, weight: .medium)).foregroundStyle(lilac)
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -177,9 +179,9 @@ struct RelayView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(rows) { chat in ChatRow(chat: chat) { model.select(chat) } }
+                        ForEach(rows, id: \.key) { chat in ChatRow(chat: chat) { model.select(chat) } }
                     }.padding(.horizontal, 10)
-                }.padding(.vertical, 8).id(model.query + (model.source?.rawValue ?? ""))
+                }.padding(.vertical, 8).id(model.query + (model.source?.displayName ?? ""))
             }
             Divider().padding(.horizontal, 19)
             HStack(spacing: 7) {
@@ -196,6 +198,134 @@ struct RelayView: View {
         }
     }
 
+}
+
+private struct DestinationIcon: View {
+    let target: Destination
+    let size: CGFloat
+    var body: some View {
+        Group {
+            switch target {
+            case .session(let client): AppIcon(client:client,size:size)
+            case .editor(let url), .paste(let url): Image(nsImage:NSWorkspace.shared.icon(forFile:url.path)).resizable().interpolation(.high)
+            case .markdown, .clipboard:
+                Image(systemName:target == .clipboard ? "doc.on.clipboard" : "doc.text")
+                    .font(.system(size:size*0.62,weight:.medium))
+            }
+        }.frame(width:size,height:size)
+    }
+}
+
+private struct DestinationCard: View {
+    let target: Destination
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var pointer: CGPoint?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let x = reduced ? 0 : pointer?.x ?? 0
+        let y = reduced ? 0 : pointer?.y ?? 0
+        let glow = UnitPoint(x: 0.5 + 0.42 * x, y: 0.5 + 0.42 * y)
+        GeometryReader { bounds in
+            Button(action: action) {
+                VStack(spacing: 4) {
+                    DestinationIcon(target: target, size: 52)
+                        .accessibilityHidden(true)
+                    Text(target.name)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1).minimumScaleFactor(0.86)
+                }
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.white.opacity(0.046), in: shape)
+                .background(
+                    RadialGradient(colors: [lilac.opacity(0.10), .clear], center: glow,
+                                   startRadius: 0, endRadius: 76)
+                        .opacity(pointer == nil ? 0 : 1).clipShape(shape))
+                .overlay(shape.strokeBorder(lilac.opacity(pointer == nil ? 0.055 : 0.15), lineWidth: 0.8))
+                .rotation3DEffect(.degrees(-6.4 * y), axis: (1, 0, 0), perspective: bounds.size.height / 310)
+                .rotation3DEffect(.degrees(7.6 * x), axis: (0, 1, 0), perspective: bounds.size.width / 310)
+                .animation(reduced ? nil : .easeOut(duration: pointer == nil ? 0.16 : 0.11), value: pointer)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RelayPress())
+            .accessibilityLabel("Copy to " + target.name)
+            // Keep the tracking surface flat so the tilted edges never move under the pointer.
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    pointer = reduced ? .zero : CGPoint(
+                        x: 2 * point.x / max(1, bounds.size.width) - 1,
+                        y: 2 * point.y / max(1, bounds.size.height) - 1)
+                case .ended:
+                    pointer = nil
+                }
+            }
+        }
+        .frame(height: 86)
+    }
+}
+
+private struct DestinationPicker: View {
+    @ObservedObject var model: Model
+    var body: some View {
+        VStack(spacing:0) {
+            HStack(spacing:10) {
+                CircleButton(name:"chevron.left",help:"Back to chats") {
+                    if model.workspaces != nil {
+                        model.workspaces = nil
+                        model.notice = nil
+                        model.layoutChanged()
+                        return
+                    }
+                    model.reset()
+                    model.source = nil
+                    model.refresh()
+                }
+                Spacer()
+                Text(model.workspaces == nil ? "Copy to" : "Conductor workspace")
+                    .font(.system(size: 16, weight: .semibold))
+                Spacer()
+                CircleButton(name:"xmark",help:"Close") { model.dismiss() }
+            }.padding(.horizontal,16).frame(height:49)
+            if let notice = model.notice {
+                VStack(alignment:.leading,spacing:5) {
+                    Text(notice).lineLimit(3).fixedSize(horizontal:false,vertical:true)
+                    if model.needsFolder { Button("Choose another folder…",action:model.chooseFolder).foregroundStyle(lilac) }
+                }.font(.system(size:12)).foregroundStyle(.orange).frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(.horizontal,22).padding(.bottom,8)
+            }
+            if let workspaces = model.workspaces {
+                ScrollView {
+                    LazyVStack(spacing: 1) {
+                        ForEach(workspaces) { workspace in
+                            Button { model.copy(to:.session(.conductor),folder:workspace.path) } label: {
+                                HStack {
+                                    Image(systemName:"folder")
+                                    Text(workspace.path).lineLimit(1).truncationMode(.middle)
+                                    Spacer()
+                                    Image(systemName:"chevron.right")
+                                }.padding(.horizontal,12).frame(height:44).contentShape(Rectangle())
+                            }
+                        }
+                        Button("Refresh workspaces") { model.copy(to:.session(.conductor)) }
+                            .foregroundStyle(lilac).frame(height:38)
+                        Button("Open Conductor ↗") { Desktop.openConductor { _ in } }
+                            .foregroundStyle(lilac).frame(height:38)
+                    }.padding(.horizontal, 10).padding(.vertical, 5)
+                }
+            } else if !model.choices.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(model.choices) { target in
+                        DestinationCard(target: target) { model.copy(to: target) }
+                    }
+                }
+                .padding(.horizontal, 13)
+            }
+        }
+        .frame(width: model.pickerWidth, height: model.panelHeight, alignment: .top)
+    }
 }
 
 private struct TransferStatus: View {
@@ -215,14 +345,14 @@ private struct TransferStatus: View {
                     } else {
                         HStack(spacing: 9) {
                             CompletionMark()
-                            Text("Done").font(.system(size: 17, weight: .semibold))
+                            Text(receipt.client == .conductor ? "Saved in " + (receipt.cwd as NSString).lastPathComponent : "Done").lineLimit(1).truncationMode(.middle).font(.system(size: 17, weight: .semibold))
                         }.frame(height: 38)
                     }
                     Button { model.openSaved() } label: {
                         HStack(spacing: 7) {
-                            AppIcon(client: receipt.client, size: 24)
-                            Text("Open in " + receipt.client.rawValue).font(.system(size: 14, weight: .semibold))
-                            Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .bold))
+                            DestinationIcon(target:receipt.destination,size:22)
+                            Text(receipt.action).lineLimit(1).minimumScaleFactor(0.75).font(.system(size: 14, weight: .semibold))
+                            if receipt.destination != .clipboard { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .bold)) }
                         }
                         .foregroundStyle(.black).frame(width: 252, height: 40)
                         .background(lilac, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
@@ -236,11 +366,11 @@ private struct TransferStatus: View {
                 VStack(spacing: 12) {
                     if let destination = model.destination {
                         HStack(spacing: 10) {
-                            AppIcon(client: destination.other, size: 42)
+                            AppIcon(client:model.active?.source ?? .external,size:42)
                             TransferDots()
-                            AppIcon(client: destination, size: 42)
+                            DestinationIcon(target:destination,size:42)
                         }
-                        Text("Copying to " + destination.rawValue + "…")
+                        Text("Copying to " + destination.name + "…").lineLimit(1).minimumScaleFactor(0.72)
                     } else {
                         TransferDots().frame(height: 42)
                         Text("Finding chat…")

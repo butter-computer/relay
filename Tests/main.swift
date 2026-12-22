@@ -19,10 +19,10 @@ precondition(model == "claude-opus-5-5")
 let (receipt, file) = try Transfer.writeClaude(sample, title: title, cwd: cwd, root: temp, model: model)
 let saved = try String(contentsOf: file, encoding: .utf8)
 precondition(saved.contains("claude-opus-5-5") && !saved.contains("imported"))
-precondition(receipt.link.absoluteString == "claude://resume?session=" + receipt.id)
+precondition(receipt.link!.absoluteString == "claude://resume?session=" + receipt.id)
 let chats = Library.claude(root: temp, desktop: temp.appendingPathComponent("missing"))
 precondition(chats.count == 1 && chats.first?.title == title)
-precondition(Library.resolve([receipt.link.absoluteString], in: chats)?.id == receipt.id)
+precondition(Library.resolve([receipt.link!.absoluteString], in: chats)?.id == receipt.id)
 precondition(Library.resolve(["https://example.org/unknown"], in: chats) == nil)
 precondition(Library.resolve([title], in: chats + chats) == nil)
 let codex = Chat(source: .codex, id: UUID().uuidString, alias: nil, title: title, cwd: cwd, file: file, date: Date())
@@ -37,6 +37,26 @@ precondition(Library.resolve([receipt.id, codex.id], in: both) == nil)
 let longChat = Chat(source: .codex, id: UUID().uuidString, alias: nil, title: "Build macOS calendar widget", cwd: cwd, file: file, date: Date())
 precondition(Library.resolve(["Build macOS calendar…"], in: [longChat])?.id == longChat.id)
 precondition(Library.resolve(["Build macOS calendar…"], in: [longChat, longChat]) == nil)
+var firstProject = longChat
+firstProject.projectName = "First project"
+var secondProject = Chat(source: .codex, id: UUID().uuidString, alias: nil, title: longChat.title,
+                         cwd: "/another", file: file, date: Date(), projectName: "Second project")
+let sameTitles = [firstProject, secondProject]
+func matchProject(_ label: String, _ project: String?) -> String? {
+    Library.resolve([label], in: sameTitles, source: .codex, projectName: project)?.id
+}
+precondition(matchProject(longChat.title, nil) == nil)
+precondition(matchProject(longChat.title, "missing project") == nil)
+precondition(matchProject(longChat.title, "first PROJECT") == firstProject.id)
+precondition(matchProject("Build macOS calendar…", "Second project") == secondProject.id)
+precondition(matchProject(longChat.title + "15m", "First project") == firstProject.id)
+precondition(matchProject(firstProject.id, "Second project") == firstProject.id)
+secondProject.projectName = firstProject.projectName
+precondition(Library.resolve([longChat.title], in: [firstProject, secondProject], source: .codex,
+                             projectName: "First project") == nil)
+print("Codex title and project matching passed")
+precondition(Library.claudeProject(["originCwd": "/src/team", "cwd": "/worktrees/topic"]) == "team")
+precondition(Library.claudeProject(["cwd": "/src/team"]) == "team")
 let adjacent = Chat(source: .codex, id: UUID().uuidString, alias: nil, title: "Build macOS calendar widget15m", cwd: cwd, file: file, date: Date())
 precondition(Library.resolve([adjacent.title], in: [longChat])?.id == longChat.id)
 precondition(Library.resolve([adjacent.title], in: [longChat, adjacent])?.id == adjacent.id)

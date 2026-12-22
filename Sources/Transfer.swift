@@ -1,31 +1,44 @@
 import Foundation
 
-struct Receipt {
-    let client: Client
-    let id: String
-    let cwd: String
-    var link: URL {
-        switch client {
-        case .claude: return URL(string: "claude://resume?session=\(id)")!
-        case .codex: return URL(string: "codex://threads/\(id)")!
-        }
-    }
-}
-
 enum Transfer {
-    static func copy(_ chat: Chat, lines: [Line], cwd: String) throws -> Receipt {
+    static func canonicalPath(_ path: String) -> String {
+        guard let pointer = realpath(path,nil) else { return path }
+        defer { free(pointer) }
+        return String(cString:pointer)
+    }
+
+    static func copy(_ chat: Chat, lines: [Line], cwd: String, destination: Destination) throws -> Receipt {
+        try copy(chat,lines:lines,cwd:cwd,destination:destination,
+                 output:home.appendingPathComponent("Library/Application Support/Relay/Transcripts"))
+    }
+
+    static func copy(_ chat: Chat, lines: [Line], cwd: String, destination: Destination, output: URL) throws -> Receipt {
+        switch destination {
+        case .clipboard, .paste:
+            return Receipt(destination:destination,id:UUID().uuidString,cwd:cwd,clipboard:Transcript.markdown(lines))
+        case .editor, .markdown:
+            let file = try document(lines,in:output)
+            return Receipt(destination:destination,id:UUID().uuidString,cwd:cwd,document:file)
+        case .session: break
+        }
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else {
             throw Problem("The original project folder is missing. Choose another folder.")
         }
-        let cwd = realpath(cwd, nil).map { ptr in
-            defer { free(ptr) }
-            return String(cString: ptr)
-        } ?? cwd
-        if chat.source == .codex {
+        let cwd = canonicalPath(cwd)
+        switch destination {
+        case .session(let client) where client == .conductor || client == .t3:
+            return try Native.save(client, lines, title:chat.title, cwd:cwd,
+                store:client == .t3 ? Native.t3 : Native.conductor,root:claudeHome,
+                model:Library.claudeModel() ?? "claude-sonnet-4-6")
+        case .session(.opencode):
+            guard let cli = openCodeCLI else { throw Problem("Install OpenCode CLI v2 to import a session.") }
+            return try importOpenCode(lines,title:chat.title,cwd:cwd,cli:cli)
+        case .session(.claude):
             return try writeClaude(lines, title: chat.title, cwd: cwd, root: claudeHome, model: Library.claudeModel()).0
+        case .session(.codex): return try importCodex(lines,title:chat.title,cwd:cwd)
+        default: throw Problem("This app only supports Markdown transcripts.")
         }
-        return try importCodex(lines, title: chat.title, cwd: cwd)
     }
 
     // Produce only fresh message records, with no inherited tool permissions, IDs or hooks.
@@ -81,7 +94,7 @@ enum Transfer {
         return URL(fileURLWithPath: path)
     }
 
-    private static func run(_ process: Process) throws {
+    static func run(_ process: Process) throws {
         var env = process.environment ?? ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         process.environment = env

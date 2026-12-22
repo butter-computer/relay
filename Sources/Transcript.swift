@@ -37,11 +37,15 @@ struct Transcript {
         return clean(role, text)
     }
 
-    private static func clean(_ role: String, _ text: String) -> Line? {
+    static func clean(_ role: String, _ text: String) -> Line? {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Line(role: role, text: text)
     }
 
     static func read(_ chat: Chat) throws -> [Line] {
+        if let lines = chat.imported { return try validated(lines) }
+        if chat.source != .claude && chat.source != .codex {
+            return try validated(LocalSessions.read(chat))
+        }
         let handle: FileHandle
         var decoder: Process?
         if chat.file.pathExtension == "zst" {
@@ -89,6 +93,13 @@ struct Transcript {
         if let decoder {
             decoder.waitUntilExit()
             guard decoder.terminationStatus == 0 else { throw Problem("Couldn’t decompress this chat.") }
+        }
+        return try validated(lines)
+    }
+
+    static func validated(_ lines: [Line]) throws -> [Line] {
+        guard lines.reduce(0, { $0 + $1.text.utf8.count }) < 32 * 1024 * 1024 else {
+            throw Problem("This chat exceeds 32 MB of message text.")
         }
         guard lines.contains(where: { $0.role == "user" }) else { throw Problem("No user messages found in this local session.") }
         return lines

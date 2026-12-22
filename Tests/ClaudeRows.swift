@@ -40,11 +40,18 @@ struct ClaudeRows {
         for i in titles.indices {
             let row = group(NSRect(x:i==2 ? 255 : 0,y:i==1 ? 0 : 34,width:248,height:32),in:list)
             let link = group(NSRect(x:10,y:0,width:190,height:32),in:row,role:.link)
-            link.setAccessibilityURL(URL(string:"https://claude.ai/epitaxy/" + links[i]))
+            let titleContainer: NSView
+            if i == 0 {
+                titleContainer = group(link.bounds, in: link)
+                titleContainer.setAccessibilityLabel("title-" + links[i])
+            } else {
+                titleContainer = link
+                link.setAccessibilityURL(URL(string:"https://claude.ai/epitaxy/" + links[i]))
+            }
             link.setAccessibilityLabel(titles[i])
             let field = NSTextField(labelWithString:titles[i])
             field.frame = NSRect(x:10,y:4,width:165,height:23)
-            link.addSubview(field)
+            titleContainer.addSubview(field)
             let menu = group(NSRect(x:205,y:3,width:35,height:25),in:row,role:.popUpButton)
             menu.setAccessibilityLabel("More options for " + titles[i])
         }
@@ -86,6 +93,12 @@ struct ClaudeRows {
                 model.loadChats = { chats }
                 let fields = fieldsAt(CGPoint(x:217,y:50))
                 model.receive([], from:.claude, row:Task { fields })
+                for _ in 0..<250 {
+                    if model.page != .loading { break }
+                    try? await Task.sleep(nanoseconds:10_000_000)
+                }
+                precondition(model.page == .choosing && Library.codex(root:dest).isEmpty)
+                model.copy(to:.session(.codex))
                 for _ in 0..<1600 {
                     if model.page == .saved || model.notice != nil { break }
                     try? await Task.sleep(nanoseconds:20_000_000)
@@ -95,7 +108,7 @@ struct ClaudeRows {
                 let ok = model.active?.id == ids[0] && model.page == .saved &&
                     model.receipt?.client == .codex && actual == lines[0]
                 if !ok { failures += 1 }
-                print("Claude sidebar → automatic copy → saved Codex messages:",ok ? "passed" : model.notice ?? "wrong session")
+                print("Claude sidebar → choose Codex → saved Codex messages:",ok ? "passed" : model.notice ?? "wrong session")
             }
             window.orderOut(nil)
             try? fm.removeItem(at:root)

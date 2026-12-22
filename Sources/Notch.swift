@@ -58,8 +58,9 @@ struct NotchShell<Content: View>: View {
         let caught = stage == .caught
         let armed = stage == .target && model.hovering
         let compact = model.page.compact
-        let width: CGFloat = hidden ? model.notchWidth : open ? (compact ? 300 : 410) : caught ? 350 : armed ? 410 : 360
-        let height: CGFloat = hidden ? 0 : open ? (compact ? 126 : 432) : caught ? 126 : armed ? 158 : 142
+        let openWidth: CGFloat = model.page == .choosing ? model.pickerWidth : (compact ? 300 : 410)
+        let width: CGFloat = hidden ? model.notchWidth : open ? openWidth : caught ? 350 : armed ? 410 : 360
+        let height: CGFloat = hidden ? 0 : open ? (compact ? 126 : model.panelHeight) : caught ? 126 : armed ? 158 : 142
         let shell = NotchOutline(width: width, height: height)
         let resize: Animation? = reduced ? nil : hidden ? .easeIn(duration: 0.15)
             : caught ? .easeOut(duration: 0.105) : .spring(duration: open ? 0.22 : 0.26, bounce: 0.13)
@@ -122,10 +123,20 @@ private struct DropMark: View {
                         .animation(reduced ? nil : .easeOut(duration: 0.13).delay(Double(i) * 0.018), value: armed)
                 }
             }
-            ForEach([Client.codex, Client.claude], id: \.self) { app in
-                let side: CGFloat = app == .codex ? -1 : 1
-                let lift: CGFloat = source == app ? -3 : 1
-                AppIcon(client: app, size: 51)
+            ForEach([-1, 1], id: \.self) { position in
+                let side = CGFloat(position)
+                let lift: CGFloat = position < 0 ? -3 : 1
+                Group {
+                    if position < 0 {
+                        AppIcon(client:source ?? .external,size:49)
+                    } else {
+                        HStack(spacing:-13) {
+                            ForEach(Client.supported.filter { $0 != source },id: \.self) { app in
+                                AppIcon(client:app,size:33).shadow(color:.black.opacity(0.65),radius:3,x:-2)
+                            }
+                        }.frame(height:46)
+                    }
+                }
                     .rotationEffect(.degrees(reduced ? 0 : side * (armed ? 12 : 6)))
                     .offset(x: side * spread + drift, y: reduced ? 19 : caught ? 28 : active ? (armed ? 22 + lift : 17) : -14)
                     .opacity(caught ? 0.12 : 1)
@@ -141,10 +152,10 @@ private struct DropMark: View {
             .scaleEffect(armed && !reduced ? 1.05 : 1)
             .offset(x: drift, y: reduced ? 23 : caught ? 36 : armed ? 28 : 23)
             VStack(spacing: 5) {
-                Text(armed || caught ? "Release to copy" : "Drop a conversation")
+                Text(armed || caught ? "Release to choose" : "Drop a conversation")
                     .contentTransition(.opacity)
                     .font(.system(size: 17, weight: .semibold))
-                Text(source.map { "\($0.rawValue)  →  \($0.other.rawValue)" } ?? "Codex  ↔  Claude Code").font(.system(size: 12)).foregroundStyle(Color(white: 0.65))
+                Text("Pick an app after you drop").font(.system(size: 12)).foregroundStyle(Color(white: 0.65))
             }
             .offset(y: reduced ? 81 : armed ? 92 : 80)
             .opacity(active ? 1 : 0)

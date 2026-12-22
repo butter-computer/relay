@@ -16,12 +16,21 @@ struct DropTest {
         var dismissed = false
         model.launch = { value, finish in launched.append(value.id); finish(true) }
         model.dismiss = { dismissed = true }
-        model.writeCopy = { chat, messages, cwd in
+        model.loadChats = { Library.claude(root:root,desktop:root.appendingPathComponent("missing")) }
+        model.writeCopy = { chat, messages, cwd, target in
+            precondition(target == .session(.codex))
             precondition(chat.id == receipt.id && messages == lines)
             return Receipt(client:.codex,id:UUID().uuidString,cwd:cwd)
         }
         func check(_ payload: [String], row: Task<[String], Never>?) async throws {
             model.receive(payload, from: .claude, row: row)
+            for _ in 0..<200 {
+                if model.page != .loading { break }
+                try await Task.sleep(nanoseconds:10_000_000)
+            }
+            precondition(model.page == .choosing && model.receipt == nil && model.destination == nil)
+            precondition(!model.choices.contains(.session(.claude)))
+            model.copy(to:.session(.codex))
             var sawCopy = false
             for _ in 0..<200 {
                 if model.page == .copying { sawCopy = true }
@@ -37,19 +46,20 @@ struct DropTest {
             try? await Task.sleep(nanoseconds: 250_000_000)
             return ["claude.ai/epitaxy/local_" + receipt.id]
         })
-        try await check([receipt.link.absoluteString], row: nil)
+        try await check([receipt.link!.absoluteString], row: nil)
         try await Task.sleep(nanoseconds: 1_550_000_000)
         precondition(model.page == .saved && !dismissed && launched.isEmpty)
         model.openSaved()
         precondition(launched == [model.receipt!.id] && dismissed)
         model.reset()
-        model.writeCopy = { _,_,_ in throw Problem("Copy failed") }
+        model.writeCopy = { _,_,_,_ in throw Problem("Copy failed") }
         model.select(Library.claude(root:root,desktop:root.appendingPathComponent("missing"))[0])
+        model.copy(to:.session(.codex))
         for _ in 0..<100 {
             if model.page != .copying { break }
             try await Task.sleep(nanoseconds:20_000_000)
         }
-        precondition(model.notice == "Copy failed" && model.page == .library && model.receipt == nil)
-        print("Automatic copy, persistent Done, explicit Open and failed copy passed")
+        precondition(model.notice == "Copy failed" && model.page == .choosing && model.receipt == nil)
+        print("Explicit destination, persistent Done, explicit Open and failed copy passed")
     }
 }
